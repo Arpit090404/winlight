@@ -123,7 +123,8 @@ public sealed class FileSearchTests
         Assert.Empty(await provider.QueryAsync("findme.exe", default));
         Assert.Empty(await provider.QueryAsync("findme.png", default));
         foreach (string extension in allowed)
-            Assert.Single(await provider.QueryAsync("findme" + extension, default));
+            Assert.Contains(await provider.QueryAsync("findme" + extension, default),
+                result => result.Title == "findme" + extension);
     }
 
     [Fact]

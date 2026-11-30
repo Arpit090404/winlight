@@ -366,22 +366,24 @@ public sealed partial class App : Application
             return;
         }
         if (DiagnosticLog.Enabled) DiagnosticLog.Write($"Query: '{_input.Text}', results: {matches.Count}");
-        _visibleResults.Clear();
         bool appHeaderShown = false;
         bool fileHeaderShown = false;
+        int visibleIndex = 0;
         foreach (SearchResult item in matches)
         {
             if (item.ProviderId == "files") continue;
             bool firstApp = item.ProviderId == "apps" && !appHeaderShown;
-            AddVisibleResult(item, firstApp ? "Apps" : null);
+            PlaceVisibleResult(item, firstApp ? "Apps" : null, visibleIndex++);
             if (firstApp) appHeaderShown = true;
         }
         foreach (SearchResult item in matches)
         {
             if (item.ProviderId != "files") continue;
-            AddVisibleResult(item, fileHeaderShown ? null : "Files & Folders");
+            PlaceVisibleResult(item, fileHeaderShown ? null : "Files & Folders", visibleIndex++);
             fileHeaderShown = true;
         }
+        while (_visibleResults.Count > visibleIndex)
+            _visibleResults.RemoveAt(_visibleResults.Count - 1);
         _results.Visibility = _viewModel.IsResultsVisible ? Visibility.Visible : Visibility.Collapsed;
         if (DiagnosticLog.Enabled) DiagnosticLog.Write($"ListView ItemsSource count: {matches.Count}");
         _results.SelectedIndex = matches.Count == 0 || _pomodoroViewModel.IsKeyboardSelected ? -1 : 0;
@@ -404,7 +406,7 @@ public sealed partial class App : Application
             PerfLog.Record("query_update", perfStart, $"query={_input.Text.Replace('|', ' ')};results={matches.Count};index={_search.Count}");
     }
 
-    private void AddVisibleResult(SearchResult item, string? sectionHeader)
+    private void PlaceVisibleResult(SearchResult item, string? sectionHeader, int index)
     {
         if (_resultCache.Count >= 256) _resultCache.Clear();
         long iconLookup = PerfLog.Stamp();
@@ -420,7 +422,10 @@ public sealed partial class App : Application
         else if (PerfLog.Enabled && result.Icon is not null)
             PerfLog.Record("icon_cached", iconLookup, $"name={result.Name}");
         result.SectionHeader = sectionHeader;
-        _visibleResults.Add(result);
+        if (index < _visibleResults.Count && ReferenceEquals(_visibleResults[index], result)) return;
+        int oldIndex = _visibleResults.IndexOf(result);
+        if (oldIndex >= 0) _visibleResults.Move(oldIndex, index);
+        else _visibleResults.Insert(index, result);
     }
 
     private void OnHotkey(long stamp)
@@ -575,6 +580,7 @@ public sealed partial class App : Application
                 _results.SelectedIndex = 0;
             }
             else _results.SelectedIndex = Math.Min(_results.SelectedIndex + 1, _results.Items.Count - 1);
+            _results.ScrollIntoView(_results.SelectedItem);
             e.Handled = true;
         }
         else if (e.Key == VirtualKey.Up && _results is not null && _results.Items.Count > 0)
@@ -584,7 +590,11 @@ public sealed partial class App : Application
                 _results.SelectedIndex = -1;
                 _pomodoroViewModel.IsKeyboardSelected = true;
             }
-            else _results.SelectedIndex = Math.Max(_results.SelectedIndex - 1, 0);
+            else
+            {
+                _results.SelectedIndex = Math.Max(_results.SelectedIndex - 1, 0);
+                _results.ScrollIntoView(_results.SelectedItem);
+            }
             e.Handled = true;
         }
         else if (e.Key == VirtualKey.Enter && _pomodoroViewModel.IsKeyboardSelected)

@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-11-30 — Reconcile design branch with master
+- Merged master while preserving stable result rows, keyboard scrolling, and Focus timer keyboard actions; kept both branches' progress history.
+- Corrected the document-file test to assert presence of each allowed extension under fuzzy matching. Verification passed: zero Release warnings and 174 tests.
+- Quick desktop run passed hotkey and idle-CPU gates, but query max was 23.251 ms (16 ms budget) and snapshot readiness was 1323.108 ms (1000 ms budget); the merged app was published and exercised by the harness.
+- Next: profile the query and snapshot readiness failures before release; the harness restored the prior snapshot and login setting and stopped WinLight for manual restart.
+
+## 2026-11-30 — Stable search rows and keyboard scrolling
+- Search updates now retain and reposition existing result rows instead of clearing and rebuilding the list on every letter; Up/Down scroll the selected row into view.
+- Required verification passed: Release build had zero warnings and all 153 tests passed. The updated app was published and reopened from `publish/WinLight`.
+- Quick performance measurement produced no metrics because its desktop harness failed before reporting; it restored the prior snapshot and login setting. Next: rerun Quick when the desktop harness is available and confirm the visual behavior interactively.
 ## 2026-11-12 — Search, gear, and Focus motion follow-up
 - Removed the search field's visible programmatic focus rectangle and glyph fade while retaining immediate keyboard input after the hotkey.
 - Added a 15-degree, 140 ms gear hover rotation and an 8 px, 160 ms embedded Focus reveal; the latter runs only when a matching query first shows the panel.
