@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-11-30 — Stable search rows and keyboard scrolling
+- Search updates now retain and reposition existing result rows instead of clearing and rebuilding the list on every letter; Up/Down scroll the selected row into view.
+- Required verification passed: Release build had zero warnings and all 153 tests passed. The updated app was published and reopened from `publish/WinLight`.
+- Quick performance measurement produced no metrics because its desktop harness failed before reporting; it restored the prior snapshot and login setting. Next: rerun Quick when the desktop harness is available and confirm the visual behavior interactively.
+
 ## 2026-11-10 — Native launcher backdrop restoration
 - The launcher already requested Desktop Acrylic, but assigned it before changing the native window frame; the published bar rendered as a uniform dark fill. The designer found no opaque XAML layer, and Windows transparency effects were enabled.
 - Moved the backdrop assignment after native style and DWM setup, then reconnected the same backdrop object after each show because hiding and reopening otherwise returned to the solid fallback.
