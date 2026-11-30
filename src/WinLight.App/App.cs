@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
 using H.NotifyIcon;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security;
@@ -25,11 +26,14 @@ public sealed partial class App : Application
     private readonly FileSearchProvider _files = new();
     private readonly SearchEngine _engine;
     private readonly LauncherViewModel _viewModel = new();
+    private readonly LauncherNavigationState _navigation = new();
     private readonly ObservableCollection<AppResultViewModel> _visibleResults = [];
     private readonly Dictionary<string, AppResultViewModel> _resultCache = new(StringComparer.OrdinalIgnoreCase);
     private Window? _window;
     private TextBox? _input;
     private ListView? _results;
+    private FrameworkElement? _pomodoroPanel;
+    private bool _timerLayoutChanged;
     private TextBlock? _error;
     private TaskbarIcon? _tray;
     private HotkeyWindow? _hotkey;
@@ -46,13 +50,21 @@ public sealed partial class App : Application
     private DateTimeOffset _lastIndexed;
     private DateTimeOffset _lastFilesReconciled = DateTimeOffset.UtcNow;
     private int _logicalHeight = 56;
+    private int _searchHeight = 56;
+    private bool _searchResultsDirty;
+    private bool _restoringSearchQuery;
+    private Visibility _searchErrorVisibility = Visibility.Collapsed;
+    private const int SettingsHeight = 416;
     private long _pendingHotkeyFrame;
     private int _hideCount;
+    private int _visibilityVersion;
     private long _resultQueryId;
     private const int SectionHeaderHeight = 28;
 
     partial void ConfigureVisuals(StackPanel root, TextBox input, ListView results,
-        TextBlock error, LauncherViewModel viewModel);
+        TextBlock error, LauncherViewModel viewModel, Action openSettings);
+    private partial void StartShowMotion();
+    private partial void StartHideMotion(Action complete);
 
     public App()
     {
@@ -83,6 +95,21 @@ public sealed partial class App : Application
         _input.KeyDown += OnInputKeyDown;
         _input.TextChanged += (_, _) =>
         {
+            if (_restoringSearchQuery) return;
+            if (_navigation.IsSettingsOpen)
+            {
+                _navigation.SearchTextChanged(_input.Text);
+                _navigation.RecordSearchQuery(_input.Text);
+                _searchResultsDirty = true;
+                RestoreSearchContent();
+                return;
+            }
+            else if (string.Equals(_input.Text.Trim(), "settings", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowSettings(fromQuery: true);
+                return;
+            }
+            _navigation.RecordSearchQuery(_input.Text);
             if (PerfLog.Enabled) LogInputState("text_changed");
             long stamp = PerfLog.Enabled ? Stopwatch.GetTimestamp() : 0;
             UpdateResults(stamp);
@@ -107,7 +134,20 @@ public sealed partial class App : Application
         panel.Children.Add(_input);
         panel.Children.Add(_results);
         panel.Children.Add(_error);
-        ConfigureVisuals(panel, _input, _results, _error, _viewModel);
+        ConfigureVisuals(panel, _input, _results, _error, _viewModel, ShowSettings);
+        InitializeSettingsContent(panel);
+        _pomodoroPanel = (FrameworkElement)PomodoroVisuals.CreateControls(_pomodoroViewModel,
+            SelectPomodoro, StartPausePomodoro, ResetPomodoro, SkipPomodoro,
+            ConfigurePomodoro, ConfigurePomodoroAutoStart);
+        _pomodoroPanel.Visibility = Visibility.Collapsed;
+        panel.Children.Insert(2, _pomodoroPanel);
+        panel.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Escape || !_showing) return;
+            if (_navigation.IsSettingsOpen) ReturnToSearch();
+            else Hide();
+            e.Handled = true;
+        };
         ResourceDictionary templates = panel.Resources.MergedDictionaries[0];
         _results.ItemTemplate = null;
         _results.ItemTemplateSelector = new ResultTemplateSelector(
@@ -131,7 +171,11 @@ public sealed partial class App : Application
             }
             else if (_showing)
             {
-                PostUi(() => _input?.Focus(FocusState.Programmatic));
+                PostUi(() =>
+                {
+                    if (_navigation.IsSettingsOpen) FocusSettingsNavigation();
+                    else _input?.Focus(FocusState.Programmatic);
+                });
             }
         };
         _window.AppWindow.Hide();
@@ -274,6 +318,19 @@ public sealed partial class App : Application
     private void UpdateResults(long perfStart = 0)
     {
         if (_input is null || _results is null || _window is null) return;
+        if (_navigation.IsSettingsOpen)
+        {
+            _searchResultsDirty = true;
+            return;
+        }
+        bool focusVisible = PomodoroQuery.IsMatch(_input.Text);
+        if (_pomodoroPanel is not null)
+        {
+            _timerLayoutChanged |= (_pomodoroPanel.Visibility == Visibility.Visible) != focusVisible;
+            _pomodoroPanel.Visibility = focusVisible ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _pomodoroViewModel.IsKeyboardSelected = focusVisible;
+        SyncPomodoroDisplayTimer();
         _viewModel.SetQuery(_input.Text);
         long queryId = ++_resultQueryId;
         if (!_viewModel.IsResultsVisible)
@@ -303,6 +360,11 @@ public sealed partial class App : Application
     private void ApplyResults(IReadOnlyList<SearchResult> matches, long perfStart)
     {
         if (_input is null || _results is null || _window is null) return;
+        if (_navigation.IsSettingsOpen)
+        {
+            _searchResultsDirty = true;
+            return;
+        }
         if (DiagnosticLog.Enabled) DiagnosticLog.Write($"Query: '{_input.Text}', results: {matches.Count}");
         bool appHeaderShown = false;
         bool fileHeaderShown = false;
@@ -324,16 +386,22 @@ public sealed partial class App : Application
             _visibleResults.RemoveAt(_visibleResults.Count - 1);
         _results.Visibility = _viewModel.IsResultsVisible ? Visibility.Visible : Visibility.Collapsed;
         if (DiagnosticLog.Enabled) DiagnosticLog.Write($"ListView ItemsSource count: {matches.Count}");
-        _results.SelectedIndex = matches.Count == 0 ? -1 : 0;
-        int listHeight = Math.Min(384, matches.Count * 48 +
+        _results.SelectedIndex = matches.Count == 0 || _pomodoroViewModel.IsKeyboardSelected ? -1 : 0;
+        int listHeight = Math.Min(_pomodoroPanel?.Visibility == Visibility.Visible ? 220 : 384, matches.Count * 48 +
             (appHeaderShown ? SectionHeaderHeight : 0) + (fileHeaderShown ? SectionHeaderHeight : 0));
         _results.Height = listHeight;
-        int logicalHeight = 56 + listHeight + (_error?.Visibility == Visibility.Visible ? 32 : 0);
+        int logicalHeight = 56 + (_pomodoroPanel?.Visibility == Visibility.Visible
+            ? PomodoroVisuals.ControlsHeight : 0) + listHeight +
+            (_error?.Visibility == Visibility.Visible ? 32 : 0);
         if (logicalHeight != _logicalHeight)
         {
             _logicalHeight = logicalHeight;
-            OverlayWindow.ResizeHeight(_window, logicalHeight);
+            _searchHeight = logicalHeight;
+            if (_pomodoroPanel?.Visibility == Visibility.Visible || _timerLayoutChanged)
+                OverlayWindow.Place(_window, logicalHeight);
+            else OverlayWindow.ResizeHeight(_window, logicalHeight);
         }
+        _timerLayoutChanged = false;
         if (PerfLog.Enabled && perfStart != 0)
             PerfLog.Record("query_update", perfStart, $"query={_input.Text.Replace('|', ' ')};results={matches.Count};index={_search.Count}");
     }
@@ -382,13 +450,15 @@ public sealed partial class App : Application
 
     private void Toggle()
     {
-        if (_window?.AppWindow.IsVisible == true) Hide();
+        if (_showing) Hide();
         else Show();
     }
 
     private void Show()
     {
         if (_window is null) return;
+        ++_visibilityVersion;
+        if (_navigation.IsSettingsOpen) ReturnToSearch(restoreQuery: false, focusSearch: false);
         if (_hasIndex && DateTimeOffset.UtcNow - _lastIndexed >= TimeSpan.FromMinutes(15))
         {
             _lastIndexed = DateTimeOffset.UtcNow;
@@ -411,6 +481,7 @@ public sealed partial class App : Application
         OverlayWindow.Place(_window, _logicalHeight);
         _window.AppWindow.Show();
         OverlayWindow.RestoreBackdrop(_window);
+        StartShowMotion();
         if (PerfLog.Enabled) PerfLog.Point("window_show", $"visible={_window.AppWindow.IsVisible}");
         OverlayWindow.BringToForeground(_window);
         PostUi(() =>
@@ -427,8 +498,11 @@ public sealed partial class App : Application
 
     private void Hide()
     {
+        if (!_showing) return;
         if (PerfLog.Enabled) PerfLog.Point("window_hide", $"visible_before={_window?.AppWindow.IsVisible}");
         _showing = false;
+        int version = ++_visibilityVersion;
+        if (_navigation.IsSettingsOpen) ReturnToSearch(restoreQuery: false, focusSearch: false);
         if (PerfLog.Enabled && ++_hideCount % 500 == 0)
         {
             using Process process = Process.GetCurrentProcess();
@@ -441,7 +515,12 @@ public sealed partial class App : Application
             _pendingHotkeyFrame = 0;
             CompositionTarget.Rendering -= OnFirstRenderedFrame;
         }
-        _window?.AppWindow.Hide();
+        StartHideMotion(() =>
+        {
+            if (version == _visibilityVersion && !_showing)
+                _window?.AppWindow.Hide();
+        });
+        SyncPomodoroDisplayTimer();
     }
 
     private async Task ExecuteResultAsync(SearchResult result)
@@ -463,7 +542,16 @@ public sealed partial class App : Application
         catch (Exception error)
         {
             bool copying = result.Action is ResultAction.CopyText;
-            AppLog.Error($"{(copying ? "Copy" : "Launch")} {result.Title}", error);
+            if (result.Action is ResultAction.LaunchApp failedLaunch)
+            {
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string target = failedLaunch.Item.LaunchPath.Replace(profile, "%USERPROFILE%",
+                    StringComparison.OrdinalIgnoreCase);
+                string method = failedLaunch.Item.Source == AppSource.AppsFolder ? "AppsFolder" : "StartMenuShortcut";
+                string code = error is Win32Exception native ? native.NativeErrorCode.ToString() : "n/a";
+                AppLog.Error($"Launch name={result.Title}; method={method}; target={target}; win32={code}", error);
+            }
+            else AppLog.Error($"{(copying ? "Copy" : "Open")} {result.Title}", error);
             if (_error is not null)
             {
                 _error.Text = copying
@@ -478,17 +566,40 @@ public sealed partial class App : Application
     private void OnInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (PerfLog.Enabled) LogInputState($"key_down_{e.Key}");
+        if (_navigation.IsSettingsOpen)
+        {
+            if (e.Key == VirtualKey.Escape) { ReturnToSearch(); e.Handled = true; }
+            return;
+        }
         if (e.Key == VirtualKey.Escape) { Hide(); e.Handled = true; }
         else if (e.Key == VirtualKey.Down && _results is not null && _results.Items.Count > 0)
         {
-            _results.SelectedIndex = Math.Min(_results.SelectedIndex + 1, _results.Items.Count - 1);
+            if (_pomodoroViewModel.IsKeyboardSelected)
+            {
+                _pomodoroViewModel.IsKeyboardSelected = false;
+                _results.SelectedIndex = 0;
+            }
+            else _results.SelectedIndex = Math.Min(_results.SelectedIndex + 1, _results.Items.Count - 1);
             _results.ScrollIntoView(_results.SelectedItem);
             e.Handled = true;
         }
         else if (e.Key == VirtualKey.Up && _results is not null && _results.Items.Count > 0)
         {
-            _results.SelectedIndex = Math.Max(_results.SelectedIndex - 1, 0);
-            _results.ScrollIntoView(_results.SelectedItem);
+            if (_pomodoroPanel?.Visibility == Visibility.Visible && _results.SelectedIndex <= 0)
+            {
+                _results.SelectedIndex = -1;
+                _pomodoroViewModel.IsKeyboardSelected = true;
+            }
+            else
+            {
+                _results.SelectedIndex = Math.Max(_results.SelectedIndex - 1, 0);
+                _results.ScrollIntoView(_results.SelectedItem);
+            }
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Enter && _pomodoroViewModel.IsKeyboardSelected)
+        {
+            StartPausePomodoro();
             e.Handled = true;
         }
         else if (e.Key == VirtualKey.Enter && _results?.SelectedItem is AppResultViewModel item)
@@ -510,9 +621,12 @@ public sealed partial class App : Application
 
     private static unsafe nint ForegroundWindowHandle() => (nint)PInvoke.GetForegroundWindow().Value;
 
-    private void ExitApp()
+    private async void ExitApp()
     {
+        await SaveSettingsAsync();
         _stop.Cancel();
+        StopPomodoroDisplayTimer();
+        _pomodoroDeadline?.Cancel();
         _indexer?.Dispose();
         _fileIndexer?.Dispose();
         _icons?.Dispose();

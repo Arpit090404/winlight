@@ -1,9 +1,65 @@
 # Progress
 
+## 2026-11-30 — Reconcile design branch with master
+- Merged master while preserving stable result rows, keyboard scrolling, and Focus timer keyboard actions; kept both branches' progress history.
+- Corrected the document-file test to assert presence of each allowed extension under fuzzy matching. Verification passed: zero Release warnings and 174 tests.
+- Quick desktop run passed hotkey and idle-CPU gates, but query max was 23.251 ms (16 ms budget) and snapshot readiness was 1323.108 ms (1000 ms budget); the merged app was published and exercised by the harness.
+- Next: profile the query and snapshot readiness failures before release; the harness restored the prior snapshot and login setting and stopped WinLight for manual restart.
+
 ## 2026-11-30 — Stable search rows and keyboard scrolling
 - Search updates now retain and reposition existing result rows instead of clearing and rebuilding the list on every letter; Up/Down scroll the selected row into view.
 - Required verification passed: Release build had zero warnings and all 153 tests passed. The updated app was published and reopened from `publish/WinLight`.
 - Quick performance measurement produced no metrics because its desktop harness failed before reporting; it restored the prior snapshot and login setting. Next: rerun Quick when the desktop harness is available and confirm the visual behavior interactively.
+## 2026-11-12 — Search, gear, and Focus motion follow-up
+- Removed the search field's visible programmatic focus rectangle and glyph fade while retaining immediate keyboard input after the hotkey.
+- Added a 15-degree, 140 ms gear hover rotation and an 8 px, 160 ms embedded Focus reveal; the latter runs only when a matching query first shows the panel.
+- Both effects honor the Windows animation preference, and rapid Focus visibility changes cancel stale reveals. No search, timer, or indexing logic changed.
+- Release publish completed with zero warnings (`NuGetAudit=false`); the interactive app showed the clean search bar, gear hover state, and embedded Focus panel for `pom`. Full tests and performance benchmarks were not run for this visual-only change.
+
+## 2026-11-12 — Subtle launcher motion
+- Added a 120 ms show/dismiss fade, a 140 ms Settings entrance fade, and search focus feedback; native result and control states remain in use, with no per-query animation.
+- A narrow lifecycle hook cancels a pending hide when the launcher reopens; system animation and High Contrast settings keep content immediately legible.
+- Release publish completed with zero warnings (`NuGetAudit=false` because the audit service was unreachable). The published app opened, accepted rapid queries, and navigated both Settings categories through UI Automation.
+- Scripted Escape and keyboard navigation were inconclusive; light/dark switching and reduced-motion behavior were not physically toggled. Next: check those interactions manually on the desktop.
+
+## 2026-11-12 — Animator agent configuration
+- Added a project-scoped animator role for purposeful WinUI 3 motion, with Windows animation preference, focus, high-contrast, and hot-path constraints.
+- Narrowed the designer role's motion wording and documented sequential designer-to-animator ownership and routing; existing app code and UI files were untouched.
+- Codex strict configuration loaded successfully. Release build passed with zero warnings; verification reported 173 passing tests and one existing file-search assertion failure (`findme.xls` also matches related extensions).
+- Next: use animator only for a requested motion pass after the designer has established and released the affected view files.
+
+## 2026-11-11 — Launch handoff after resume (physical verification pending)
+- Traced result selection through `ResultActionExecutor` to `ShellExecuteEx`; the existing resume callback restores the hotkey but does not alter launch state. No launch failure entries were present in the local error log.
+- Added failure metadata with immediate native error capture, a closable process handle, default shell verb, and inline-only shell errors. Cached AppsFolder entries no longer fail solely because their resolved target is temporarily absent. The optimizer review led to retaining the existing initialized UI STA instead of a new uninitialized worker.
+- Focused snapshot tests passed (6/6), and the Release app build had zero warnings. Published desktop checks launched fresh Notepad (Win32) and Calculator (packaged) processes through Alt+Space, search, and Enter; their test processes were closed afterward. No retry, resume delay, timer, or index rebuild was added.
+- After one real sleep/wake transition, the user reported Notepad and Calculator opening, but Riot Client and T3 Code failing. The same two apps also failed when launched directly from Windows Start, outside WinLight. Riot's direct shortcut started RiotClientServices; its own log then recorded failed resource downloads and an attempted Vanguard dependency install that was cancelled. No matching Windows Application, TWinUI, or AppModel error appeared in the inspected interval.
+- The final published build, with diagnostics enabled, launched fresh Notepad and Calculator processes. A Riot attempt returned `ProcessCreated` and produced RiotClientServices without a visible window; a T3 Code attempt returned `ProcessCreated`, while its existing process IDs remained after a second. These results show successful shell requests but do not prove the apps presented windows. The sleep/resume issue is not verified fixed; next is app-specific diagnosis of their post-wake window/startup behavior.
+
+## 2026-11-10 — Integrated launcher Settings
+- Hosted the existing hotkey, login startup, and app rescan controls inside the pre-created launcher below its search bar; the tray and hotkey-conflict routes now enter that view.
+- Added gear and `settings` query entry, Search return and Escape behavior, a General/Apps sidebar, and query/result preservation across view switches.
+- Kept the single settings model and atomic store, existing launcher backdrop/window configuration, and normal search keyboard handling. A focused navigation-state integration test was added.
+- Final Release build succeeded with zero warnings; the one focused xUnit navigation test passed (1/1). No full suite or performance benchmark was run, as requested.
+- Published desktop flow verified gear and query entry, General/Apps navigation, login-toggle persistence and restoration, Back/Escape query and result restoration, new-query return to Search, and root Escape dismissal. UI Automation found one WinLight top-level window while Settings was open.
+- Dark and light desktop captures showed themed controls, the native Acrylic surface, and rounded launcher corners. The focused xUnit test covers navigation state; the WinUI interaction, theme, and backdrop checks were manual. Search Up/Down/Enter could not be independently driven by the desktop automation because another foreground app reclaimed keyboard focus.
+
+## 2026-11-10 — Direct Pomodoro controls and auto start
+- Replaced text actions with 36 px Fluent symbol buttons for start/pause, reset, and skip. Direct Focus, Short break, and Long break buttons sit beside them; three duration fields and an Auto start checkbox form the bottom settings row. The session and length dropdowns are gone.
+- Auto start is off by default and persists in `settings.json`. When enabled, a completed focus or break notifies once, then starts the recommended session from the time of completion or recovery; it does not backfill multiple sessions after downtime.
+- Published Release UI showed all controls and their accessible names in the embedded Focus section. Direct session buttons selected 5, 15, and 25 minute defaults. The checkbox persisted; recovery checks moved an overdue focus into a running short break and an overdue break into a running focus session. Test settings and session state were restored afterward.
+- Release build: 0 warnings, 0 errors; all 171 tests pass. Quick performance measurement remains outstanding because Antigravity scripter quota is unavailable; physical sleep/resume and drag checks remain manual.
+
+## 2026-11-10 — Embedded Pomodoro launcher controls
+- Moved full timer controls into a pre-created Focus section above ordinary search results. Three-character prefixes of `pomodoro` and `timer` reveal it without Enter; the separate full timer window was removed. Keyboard Enter activates the selected timer action, Up/Down can move between Focus and ordinary results, and Escape now dismisses from timer buttons as well as search input.
+- Refitted the panel to 260 px within the 640 px launcher, kept duration settings scrollable, and reduced the only popup to a 164×80 floating timer with transparent resting buttons, rounded native corners, and a drag region. The launcher repositions to keep the expanded panel on screen.
+- Published Release checks showed `tim` and `pom` opening Focus as the top section with one launcher window; Enter on `tim` started Focus and showed only the floating timer. Clicking it reopened embedded controls, and Esc left the floating timer running. Reset returned the session to Ready and hid the float.
+- Release build has zero warnings; all 171 tests pass, including prefix-trigger cases. Antigravity scripter remains unavailable due provider quota, so Quick performance budgets remain unmeasured for this change; physical drag and sleep/resume still need manual checks.
+
+## 2026-11-10 — Pomodoro focus timer
+- Added a Core deadline-based timer with focus, short-break and long-break progression, configurable durations, restart recovery, and deterministic state tests. Exact `pomodoro` and `timer` launcher commands open separate controls; active sessions use a dismissible floating window and the existing native tray notification.
+- Published Release checks exercised launcher access, focus start, pause/resume, launcher dismissal, floating reopen/dismiss, running-session restart recovery, and overdue completion with the next-break label. The floating view now announces completion and the recommended next session.
+- Release build: 0 warnings, 0 errors; all 163 tests pass, including 10 timer tests. No new packages were added.
+- Antigravity's read-only optimizer review confirmed deadline-based accuracy and hidden-window timer behavior. Its static-root and focus concerns do not imply repeated growth in the current one-window lifecycle; published keyboard handoff succeeded. Resume re-arming remains intentional to recalculate against the persisted UTC deadline after sleep. The scripter was blocked by provider quota, so `scripts/verify.ps1` and `scripts/perf.ps1 -Quick` have not run; CPU/memory impact is unmeasured. Physical sleep/resume, drag behavior, Narrator, and the visible tray notification still need desktop checks.
 
 ## 2026-11-10 — Native launcher backdrop restoration
 - The launcher already requested Desktop Acrylic, but assigned it before changing the native window frame; the published bar rendered as a uniform dark fill. The designer found no opaque XAML layer, and Windows transparency effects were enabled.
@@ -149,3 +205,10 @@
 - Stopped the existing workspace WinLight process and republished the current working-tree source at HEAD to `publish/WinLight` in Release.
 - Confirmed the published `WinLight.App.pri` matches the build output by SHA-256; the published app started and remained resident in desktop session 1.
 - Alt+Space opened the bar. UI Automation read `12*8 = 96` as the first result and `pi = 3.14159265359` as the sole result for `=pi`; Esc dismissed the bar. No perf or broader tests were run by request.
+
+## 2026-11-10 — Document file search filter
+
+- File indexing now includes .docx, .pdf, .xls, .xlsx, .xlsm, .xlsb, .md, .txt, .ppt, and .pptx files; folders are still indexed regardless of name.
+- Initial scans and watcher updates use the same extension filter, including case-insensitive rename handling.
+- Added regression coverage for allowed files, skipped files, folders, and watcher renames. Release build succeeded with zero warnings; tests were not run by request.
+- Quick performance: snapshot hotkey p95 23.049 ms, query max 11.597 ms, and snapshot readiness 499.007 ms passed; idle CPU 0.286% exceeded its 0.1% gate. Cold full-scan readiness was informational at 1936.722 ms.

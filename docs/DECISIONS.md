@@ -1,5 +1,24 @@
 # WinLight reliability decisions
 
+## Shell launch handoff
+
+- App, shortcut, and file launches continue through `ShellExecuteEx` on the existing WinUI STA thread, which has an initialized COM apartment and message loop. The default shell verb is used for normal launches; shell error dialogs are suppressed in favor of the inline error. No resume delay or automatic retry is used without a measured transient error.
+- The launcher requests a process handle when available, closes it immediately, and distinguishes that outcome from a shell-accepted activation with no process handle. This does not prove that an already-running or packaged app displayed its window.
+- A snapshot AppsFolder identity is passed to the shell even if its cached resolved target is temporarily unavailable; only a missing shortcut file is rejected before shell execution. Failed requests log the Win32 error, app name, activation path, and a profile-redacted target.
+
+## Integrated launcher Settings
+
+- Settings uses the launcher's existing pre-created window and native Acrylic/DWM treatment. Search and Settings are content modes below the same search bar; the tray entry and hotkey-conflict fallback enter that mode rather than creating a second Settings window.
+- The existing `WinLightSettings` state, `SettingsStore`, hotkey validation and registration, login startup handler, and app-rescan action remain authoritative. The sidebar groups those existing controls without adding stored settings or dependencies.
+- Entering Settings remembers the current search query and visible results. Leaving via Back or Escape restores that state when the query has not changed; editing the search field starts a fresh search. Escape from Search retains its dismiss behavior.
+
+## Pomodoro focus timer
+
+- The launcher reveals an embedded Focus section for prefixes of `pomodoro` or `timer` from three characters, above ordinary provider results. The timer controls share the pre-created launcher window; only the compact, draggable timer is a separate window after a session starts. Dismissing it does not change timer state. This keeps app, file, and calculator provider rankings untouched and avoids a general command provider.
+- `PomodoroTimer` in Core owns one session and an injectable `TimeProvider`. A persisted UTC deadline is the source of truth while running. Pause captures the actual remaining duration; resume builds a new deadline. A one-shot completion wait serves hidden UI; a one-second dispatcher timer updates only visible timer windows. Resume events and opening controls reconcile against the deadline, so delayed callbacks and sleep cannot accumulate countdown drift.
+- Completing focus increments its count and offers a short break, except that every fourth completed focus offers a long break. Completing a long break resets the count. Completing any break offers focus. Skips do not credit completion. Auto start is an opt-in single setting, off by default, that starts the recommended break or focus session after a completion; recovery from an overdue deadline starts the next session from the time of recovery rather than silently catching up multiple sessions.
+- Durations, state, completion identifier, and floating-dismiss preference use the existing atomic `settings.json` document. A recovered running session reconciles immediately against its deadline. The completion identifier prevents repeated tray balloon notifications for the same completion. H.NotifyIcon's existing native tray notification is used for completion; no notification package was added.
+
 ## Filename search
 
 - FileSearchProvider is the third compiled-in provider, weighted below apps and calculator. It reuses the existing normalization and fuzzy matching categories, returns at most eight results, and reads an immutable in-memory array on queries. It searches names only, including subfolder names, and does no query-time filesystem work.

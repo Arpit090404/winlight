@@ -2,7 +2,7 @@
 
 A keyboard-first app launcher for Windows 11 (Windows 10 22H2 best-effort). Press a global hotkey, type a few letters, press Enter, and the app launches. It must be **instant, reliable, and indistinguishable from a first-party Windows surface**.
 
-Agents available in this repo (`.codex/agents/`): `coder`, `designer`, `optimizer`. Read the "Ownership" section before editing anything.
+Agents available in this repo (`.codex/agents/`): `coder`, `designer`, `animator`, `optimizer`, `scripter`. Read the "Ownership" section before editing anything.
 
 ---
 
@@ -14,12 +14,13 @@ Agents available in this repo (`.codex/agents/`): `coder`, `designer`, `optimize
 - Search file and folder names under the current user's Downloads and Documents folders.
 - Evaluate complete arithmetic expressions inline and copy the selected result to the clipboard.
 - Rank results by match quality plus frecency (frequency and recency of past launches).
-- Keyboard: type to search, Up/Down to move, Enter to launch, Ctrl+Enter to launch as admin, Esc or focus loss to dismiss.
+- Keyboard: type to search, Up/Down to move, Enter to launch, Ctrl+Enter to launch as admin, Esc from Search or focus loss to dismiss. In Settings, Esc returns to Search.
 - Runs resident in the tray, starts at login, single instance.
 - Empty query shows only the search bar; the result list appears only once the user types.
+- Settings shares the pre-created launcher window: the search bar stays visible, and the gear button or `settings` query replaces results with categorized settings. Escape returns to Search from Settings; Escape at the Search root dismisses the launcher.
 
-**Planned (do NOT build until asked; approach is decided when the phase starts):**
-- Pomodoro timer.
+**Implemented after v1:**
+- Pomodoro focus timer: typing `pom...` or `tim...` reveals embedded controls in the launcher; a dismissible floating timer tracks active sessions. An optional setting auto starts the recommended break or focus session after completion.
 
 **Out of scope (do not add unless asked):** web search, clipboard history, plugins, telemetry, network access, auto-update, cloud anything.
 
@@ -72,11 +73,14 @@ Only **one agent writes to a given area at a time.** Parallel work is allowed on
 | Agent | Sandbox | May edit | Must not edit |
 |---|---|---|---|
 | `coder` | write | `WinLight.Core`, `ViewModels/`, `Native/`, tests, benchmarks, project files, `docs/PROGRESS.md` | Visual styling, XAML layout/templates |
-| `designer` | write | `Views/`, `Styles/`, `Assets/` only | Search, indexing, launching, hotkey, interop logic |
+| `designer` | write | `Views/`, `Styles/`, `Assets/` for layout, visual design, and accessibility | Search, indexing, launching, hotkey, interop logic |
+| `animator` | write | Motion behavior, transitions, and motion resources in relevant `Views/` and `Styles/` files, after designer handoff | Core, ViewModels, Native, search, indexing, application logic, and concurrent edits to designer-owned files |
 | `optimizer` | **read-only** | Nothing | Everything. Reports findings; `coder` applies fixes |
 | `scripter` | write | scripts/, tools/, scripts/budgets.json, docs/PERF.md | src/|
 
-Handoff order: `coder` builds a working skeleton → `coder` adds features → `designer` and `optimizer` run in parallel → `coder` applies the optimizer's fixes and any designer-requested hooks → re-measure.
+Handoff order: `coder` builds a working skeleton → `coder` adds features → `designer` establishes layout while `optimizer` may review → `animator` adds needed motion after the designer releases the affected files → `designer` reviews visual consistency if needed → `coder` applies optimizer fixes and requested hooks → re-measure. Never let designer and animator write the same file simultaneously.
+
+Route to `animator` when the user requests motion, a feature needs interaction animation, an interaction feels abrupt, a view needs an entrance or exit transition, or hover, pressed, selection, or state feedback needs refinement. Do not invoke it for every UI change; keep static UI when motion adds no useful feedback. Use `designer` first for new layout or visual structure.
 
 After each phase, append 3–5 lines to `docs/PROGRESS.md`: what changed, what was measured, what is next.
 
@@ -85,7 +89,7 @@ After each phase, append 3–5 lines to `docs/PROGRESS.md`: what changed, what w
 ## 5. Architecture requirements
 
 1. **Resident process.** The app starts at login (per-user `HKCU\...\Run` entry, not a scheduled task, no admin) and lives in the tray. Single instance via a named mutex; a second launch signals the first (named pipe) to show the window, then exits.
-2. **Pre-created window.** Create the search window once at startup, hidden and fully laid out. Showing it must not construct UI, allocate large objects, or touch disk. Hide on Esc, Enter (after launch), and loss of focus.
+2. **Pre-created window.** Create the launcher once at startup, hidden and fully laid out, with Search and Settings content in the same window. Showing it must not construct UI, allocate large objects, or touch disk. Hide on Esc from Search, Enter (after launch), and loss of focus.
 3. **Global hotkey** via `RegisterHotKey` on a message-only window. Handle registration failure (hotkey taken) with a visible tray notification and a settings fallback; never crash or silently fail.
 4. **App index.** Enumerate the `shell:AppsFolder` virtual folder (covers both classic and packaged apps, with AppUserModelIDs). Also scan both Start Menu `Programs` folders (all-users and per-user) for `.lnk`. De-duplicate by target/AUMID. Build the index off the UI thread at startup, keep it in memory, and refresh incrementally with `FileSystemWatcher` (debounced) plus a periodic cheap reconcile. Never block hotkey response on indexing.
 5. **Launching.** Launch via `ShellExecuteEx` with the item's parsed path or `shell:AppsFolder\<AUMID>`. Support run-as-admin (Ctrl+Enter). Launch failures must show an inline message, never an unhandled exception.
@@ -105,7 +109,7 @@ Measure, do not guess. Use BenchmarkDotNet for matching/ranking, `dotnet-counter
 
 ---
 
-## 7. Design rules (the designer enforces these)
+## 7. Design rules (the designer enforces visual design; the animator enforces motion)
 
 Goal: it should look like it shipped with Windows 11.
 
@@ -180,4 +184,4 @@ A task is done when:
 
 ## Providers
 
-Providers are compiled into the app and registered in the plain App composition root. Return immediately and cheaply when a query is irrelevant; do no I/O on the query path. Honor cancellation tokens, and report scores normalized to 0–1 within each provider. Keep provider dependencies in constructors. v1 registers AppsProvider, CalculatorProvider, and FileSearchProvider only.
+Providers are compiled into the app and registered in the plain App composition root. Return immediately and cheaply when a query is irrelevant; do no I/O on the query path. Honor cancellation tokens, and report scores normalized to 0–1 within each provider. Keep provider dependencies in constructors. Search registers AppsProvider, CalculatorProvider, and FileSearchProvider. Prefixes of `pomodoro` and `timer` from three characters reveal the built-in Focus section above provider results.
